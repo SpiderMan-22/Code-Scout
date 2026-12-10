@@ -15,9 +15,9 @@ if exist .env (
   echo A .env file already exists, so your keys are kept.
 ) else (
   echo Now your keys. Right-click to paste, then press Enter.
-  set /p GEMINI=Paste your Gemini key: 
+  set /p OPENROUTER=Paste your OpenRouter key: 
   set /p GITHUB=Paste your GitHub token: 
-  >.env echo GEMINI_API_KEY=%GEMINI%
+  >.env echo OPENROUTER_API_KEY=%OPENROUTER%
   >>.env echo GITHUB_TOKEN=%GITHUB%
   echo Keys saved.
 )

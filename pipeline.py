@@ -1,6 +1,7 @@
 import json
 import os
-from config import BASE
+import re
+from config import BASE, MAX_FIX_ROUNDS
 from agents import (query_agent, search_agent, filter_agent, rating_agent,
                     extraction_agent, sandbox_agent, llm)
 
@@ -65,18 +66,117 @@ def find_code(request, log=print):
 
 
 SPLIT_PROMPT = """Split this coding request into 2 or 3 small, independent Python sub-tasks,
-each one a short plain-English request for a single function. Return ONLY a JSON list of strings.
+each one a short plain-English request for a single function.
+Return ONLY a JSON object like {"parts": ["first sub-task", "second sub-task"]}.
 
 Request: """
+
+INTEGRATE_PROMPT = """You are the Integration Agent of CodeScout. You receive Python code pieces that were
+extracted from different open-source projects. Your job is to merge them into ONE working Python module
+that solves the developer's request. Do NOT just paste the pieces one after another.
+
+Rules:
+- Read each piece and work out what it does and how the pieces can feed into each other.
+- Write glue code so the pieces really work together. Rename things if names clash, remove duplicate
+  imports and duplicate helpers, and fix incompatibilities (argument types, return formats, Python versions).
+- Keep the original logic of the pieces. Keep any credit comments you see in the pieces.
+- No top-level code that runs when the file runs, except definitions and imports. Do not use input(),
+  do not start servers, do not read files or the network at import time.
+- Prefer the standard library. Only list a pip package if the code really needs it.
+- Also write 4 to 8 simple `assert` statements that check the MERGED system end to end. They run after
+  the module code in the same file, so do not import the module.
+
+Reply in EXACTLY this format, with no markdown fences and no other text:
+===DEPENDENCIES===
+one pip package name per line, or the word none
+===CODE===
+the complete merged Python module
+===TESTS===
+the assert statements
+===NOTES===
+two or three plain sentences: how the pieces were combined and what you changed
+
+Developer's request: {request}
+
+PIECES:
+{pieces}
+"""
+
+FIX_PROMPT = """You are the Integration Agent of CodeScout. The merged module below failed when it was run
+together with its tests. Find the cause and fix it. You may change the code, the tests (only if the tests
+are wrong) and the dependency list. Keep the same rules as before: no top-level code that runs on import,
+no input(), no servers, prefer the standard library.
+
+Reply in EXACTLY this format, with no markdown fences and no other text:
+===DEPENDENCIES===
+one pip package name per line, or the word none
+===CODE===
+the complete fixed Python module
+===TESTS===
+the assert statements
+===NOTES===
+one or two plain sentences: what was wrong and what you changed
+
+CURRENT CODE:
+{code}
+
+CURRENT TESTS:
+{tests}
+
+ERROR OUTPUT:
+{error}
+"""
+
+
+def _strip_fences(text):
+    text = re.sub(r"^\s*```[a-zA-Z]*[ \t]*\n", "", text)
+    return re.sub(r"\n?```\s*$", "", text).strip()
+
+
+def _parse_reply(text):
+    # Reads the Integration Agent's sectioned reply. Returns (dependencies, code, tests, notes).
+    def section(name):
+        m = re.search(rf"==={name}===[ \t]*\n(.*?)(?=\n===[A-Z]+===|\Z)", text, re.S)
+        return _strip_fences(m.group(1)) if m else ""
+    deps = [d.strip().strip("-* ").strip() for d in section("DEPENDENCIES").splitlines()]
+    deps = [d for d in deps if d and d.lower() != "none"]
+    return deps, section("CODE"), section("TESTS"), section("NOTES")
+
+
+def _pieces_text(results):
+    blocks = []
+    for i, r in enumerate(results, 1):
+        blocks.append(f"--- PIECE {i} (from {r['sources'][0]['repo']}) ---\n{r['code'][:6000]}")
+    return "\n\n".join(blocks)
+
+
+def _credit_header(results):
+    lines = ["# ---- Combined by CodeScout (BETA) ----",
+             "# Built from these open-source projects. Please keep this credit and follow each license:"]
+    for r in results:
+        for s in r["sources"]:
+            lines.append(f"#   - {s['repo']} by {s['author']} ({s['license']}) {s['url']}")
+    return "\n".join(lines) + "\n\n"
+
+
+def _run_combined(code, tests, python):
+    source = code
+    if tests:
+        source += "\n\n# ---- tests ----\n" + tests + "\nprint('TESTS_OK')"
+    ok, message = sandbox_agent.smoke_test(source, timeout=30, python=python, tail=1500)
+    if ok and tests and "TESTS_OK" not in message:
+        ok, message = False, "The code stopped before the tests finished (did it call exit()?)"
+    return ok, message
 
 
 def combine_code(request, log=print):
     log("[Beta] Splitting your request into parts")
     try:
-        parts = json.loads(llm.ask(SPLIT_PROMPT + request, json_mode=True))
+        data = json.loads(llm.ask(SPLIT_PROMPT + request, json_mode=True))
+        parts = data.get("parts", []) if isinstance(data, dict) else data
         parts = [str(p) for p in parts][:3]
     except Exception as error:
-        return {"ok": False, "error": f"Combine mode (beta) needs Gemini working: {error}"}
+        return {"ok": False, "error": f"Combine mode (beta) needs the AI (OpenRouter) working: {error}"}
     if len(parts) < 2:
         return {"ok": False, "error": "Could not split the request. Try describing 2 or 3 separate pieces."}
 
@@ -89,16 +189,71 @@ def combine_code(request, log=print):
     if len(results) < 2:
         return {"ok": False, "error": "Could not find code for enough parts. Try normal mode."}
 
-    code = "# ---- Combined by CodeScout (BETA) ----\n\n" + "\n\n\n".join(r["code"] for r in results)
-    log("[6] Sandbox Agent: testing the combined code")
-    ok, message = sandbox_agent.smoke_test(code)
-    test = {"passed": ok, "summary": "Combined code runs without errors" if ok
-            else f"Combined code failed: {message[-150:]}"}
-    log("    " + test["summary"])
+    log("[7] Integration Agent: merging the pieces into one system")
+    try:
+        reply = llm.ask(INTEGRATE_PROMPT.format(request=request, pieces=_pieces_text(results)))
+    except Exception as error:
+        return {"ok": False, "error": f"Integration Agent failed: {error}"}
+    deps, code, tests, notes = _parse_reply(reply)
+    if not code:
+        return {"ok": False, "error": "The Integration Agent did not return any code. Try again."}
+
+    env_folder, python, installed = None, None, []
+    passed, message, rounds_used = False, "", 0
+    try:
+        for attempt in range(MAX_FIX_ROUNDS + 1):
+            packages = sandbox_agent.clean_packages(deps)
+            if packages and packages != installed:
+                log("[8] Sandbox Agent: installing dependencies in a throwaway environment: "
+                    + ", ".join(packages))
+                sandbox_agent.drop_env(env_folder)
+                env_folder, python, install_error = sandbox_agent.make_env(packages)
+                installed = packages if python else []
+                if not python:
+                    passed, message = False, f"Could not install {', '.join(packages)}: {install_error}"
+            if not packages or python:
+                log("[9] Sandbox Agent: testing the merged system")
+                passed, message = _run_combined(code, tests, python)
+            if passed:
+                break
+            log("    failed: " + message[-200:].replace("\n", " "))
+            if attempt == MAX_FIX_ROUNDS:
+                break
+            rounds_used = attempt + 1
+            log(f"[10] Integration Agent: fixing the errors (attempt {rounds_used} of {MAX_FIX_ROUNDS})")
+            try:
+                fixed = llm.ask(FIX_PROMPT.format(code=code, tests=tests, error=message))
+            except Exception as error:
+                message += f" (the AI could not be reached to fix it: {error})"
+                break
+            new_deps, new_code, new_tests, new_notes = _parse_reply(fixed)
+            if not new_code:
+                break
+            code, tests = new_code, new_tests
+            deps = list(dict.fromkeys(deps + new_deps))
+            notes = new_notes or notes
+    finally:
+        sandbox_agent.drop_env(env_folder)
+
+    if passed:
+        summary = "Merged system runs and the AI-written tests passed"
+        if rounds_used:
+            summary += f" (after {rounds_used} automatic fix{'es' if rounds_used > 1 else ''})"
+    else:
+        summary = f"Still failing after {MAX_FIX_ROUNDS} fix attempts: {message[-150:]}"
+    log("    " + summary)
+
     sources = [s for r in results for s in r["sources"]]
-    combined = {"name": "combined", "code": code, "sources": sources, "test": test}
-    return {"ok": True, "result": combined, "ranked": [],
-            "warning": "Beta: combined code from several projects. Review it before using."}
+    warning = "Beta: AI-merged code from several projects. Review it before using."
+    if notes:
+        warning += " " + notes
+    if installed:
+        warning += " To run it you need: pip install " + " ".join(installed)
+    if not passed:
+        warning += " It did NOT pass testing, so treat it as a draft."
+    combined = {"name": "combined", "code": _credit_header(results) + code + "\n",
+                "sources": sources, "test": {"passed": passed, "summary": summary}}
+    return {"ok": True, "result": combined, "ranked": [], "warning": warning}
 
 
 def save_output(res):

@@ -27,5 +27,5 @@ def run(request):
             "keywords": keywords or [request],
         }
     except Exception as error:
-        print(f"  (Gemini unavailable, using basic search: {error})")
+        print(f"  (AI unavailable, using basic search: {error})")
         return _fallback(request)

@@ -20,7 +20,13 @@ def find_code(request, log=print):
     q = query_agent.run(request)
     log("    keywords: " + ", ".join(q["keywords"]))
     if q["language"] != "python":
-        return {"ok": False, "error": f"CodeScout supports Python only for now (you asked for {q['language']})."}
+        return {
+            "ok": False,
+            "error": (
+                f"This request targets {q['language']}, but CodeScout currently "
+                "finds and extracts Python code only. Try a Python request instead."
+            ),
+        }
 
     log("[2] Search Agent: searching GitHub")
     repos = search_agent.run(q)

@@ -75,7 +75,7 @@ def _gen_tests(code, func_name, task):
         "defined above your tests, so do not import it. Use only the standard library. "
         "Only test behaviour that is clearly implied by the code.\n\nCODE:\n" + code
     )
-    text = llm.ask(prompt).strip()
+    text = llm.ask(prompt, max_tokens=220).strip()
     text = re.sub(r"^```(?:python)?|```$", "", text, flags=re.M).strip()
     return text
 

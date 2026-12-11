@@ -1,6 +1,7 @@
 import ast
 import re
 import requests
+from concurrent.futures import ThreadPoolExecutor
 from config import GITHUB_TOKEN
 
 STOP = {"the", "and", "for", "with", "that", "this", "from", "code", "function", "python"}
@@ -21,7 +22,7 @@ def _words(text):
 def _list_py_files(repo, wanted):
     url = f"https://api.github.com/repos/{repo['full_name']}/git/trees/{repo['default_branch']}"
     try:
-        r = requests.get(url, headers=_headers(), params={"recursive": "1"}, timeout=20)
+        r = requests.get(url, headers=_headers(), params={"recursive": "1"}, timeout=(5, 12))
     except requests.RequestException:
         return []
     if r.status_code != 200:
@@ -44,7 +45,7 @@ def _list_py_files(repo, wanted):
 def _download(repo, path):
     url = f"https://raw.githubusercontent.com/{repo['full_name']}/{repo['default_branch']}/{path}"
     try:
-        r = requests.get(url, timeout=20)
+        r = requests.get(url, timeout=(5, 12))
     except requests.RequestException:
         return None
     return r.text if r.status_code == 200 else None
@@ -103,13 +104,16 @@ def _best_block(source, wanted):
 def run(repo, query_info):
     wanted = _words(query_info["task"] + " " + " ".join(query_info["keywords"]))
     best = None
-    for path in _list_py_files(repo, wanted):
-        source = _download(repo, path)
-        if not source:
-            continue
-        found = _best_block(source, wanted)
-        if found and (best is None or found[1] > best["score"]):
-            best = {"name": found[0], "score": found[1], "code": found[2], "path": path}
+    paths = _list_py_files(repo, wanted)
+    with ThreadPoolExecutor(max_workers=max(1, min(8, len(paths)))) as pool:
+        sources = pool.map(lambda path: _download(repo, path), paths)
+        downloaded = zip(paths, sources)
+        for path, source in downloaded:
+            if not source:
+                continue
+            found = _best_block(source, wanted)
+            if found and (best is None or found[1] > best["score"]):
+                best = {"name": found[0], "score": found[1], "code": found[2], "path": path}
     if not best:
         return None
     try:
@@ -126,7 +130,10 @@ def run(repo, query_info):
         f"# License: {license_id}\n"
         f"# Please keep this credit and follow the license terms.\n\n"
     )
-    best["code"] = header + best["code"]
+    # Extracted functions may use names only inside TYPE_CHECKING blocks for
+    # annotations. Postponing annotation evaluation keeps those hints from
+    # breaking an otherwise runnable snippet at import time.
+    best["code"] = header + "from __future__ import annotations\n\n" + best["code"]
     best["repo"] = repo["full_name"]
     best["url"] = repo["html_url"]
     best["license"] = license_id

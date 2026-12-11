@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import requests
 from config import GITHUB_TOKEN
 
@@ -9,24 +11,34 @@ def run(query_info, per_keyword=10):
     if GITHUB_TOKEN:
         headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
 
-    found = {}
-    for keyword in query_info["keywords"][:3]:
+    def search_keyword(keyword):
         search = f'{keyword} language:{query_info["language"]} archived:false stars:>=3'
         try:
             response = requests.get(
                 API_URL, headers=headers,
-                params={"q": search, "per_page": per_keyword}, timeout=20,
+                params={"q": search, "per_page": per_keyword}, timeout=(5, 12),
             )
         except requests.RequestException as error:
-            print(f"  (GitHub connection problem: {error})")
-            continue
+            return keyword, [], f"GitHub connection problem: {error}"
         if response.status_code != 200:
             try:
                 message = response.json().get("message")
             except ValueError:
                 message = response.text[:100]
-            print(f"  (GitHub search problem {response.status_code}: {message})")
-            continue
-        for repo in response.json().get("items", []):
-            found[repo["full_name"]] = repo
+            return keyword, [], f"GitHub search problem {response.status_code}: {message}"
+        try:
+            return keyword, response.json().get("items", []), None
+        except ValueError:
+            return keyword, [], "GitHub returned an unreadable search response"
+
+    found = {}
+    keywords = query_info["keywords"][:3]
+    with ThreadPoolExecutor(max_workers=max(1, len(keywords))) as pool:
+        results = pool.map(search_keyword, keywords)
+        for keyword, repos, error in results:
+            if error:
+                print(f"  ({error})")
+                continue
+            for repo in repos:
+                found[repo["full_name"]] = repo
     return list(found.values())

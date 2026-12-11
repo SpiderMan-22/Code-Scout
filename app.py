@@ -1,49 +1,246 @@
+import json
+import os
 import threading
+import uuid
 import webbrowser
-from flask import Flask, request, render_template_string
+from datetime import datetime, timezone
+
+from flask import Flask, abort, redirect, render_template, request, send_from_directory, url_for
+from jinja2 import DictLoader
+
+from config import BASE
 from pipeline import find_code, combine_code, save_output
 
 app = Flask(__name__)
+OUTPUT_DIR = os.path.join(BASE, "output")
+HISTORY_FILE = os.path.join(OUTPUT_DIR, "history.json")
+HISTORY_LOCK = threading.Lock()
 
-PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>CodeScout</title>
+TEMPLATES = {
+    "base.html": """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}CodeScout{% endblock %} · CodeScout</title>
 <style>
-body{background:#0f1419;color:#e6e6e6;font-family:Segoe UI,Arial,sans-serif;margin:0}
-.wrap{max-width:900px;margin:0 auto;padding:32px 20px}
-h1{margin:0;font-size:34px} .sub{color:#9aa4b2;margin:6px 0 24px}
-textarea{width:100%;height:90px;background:#1a212b;color:#e6e6e6;border:1px solid #2d3745;border-radius:8px;padding:12px;font-size:16px;box-sizing:border-box}
-button{background:#3b82f6;color:white;border:0;border-radius:8px;padding:10px 20px;font-size:16px;cursor:pointer;margin-top:10px}
-label{display:block;margin-top:10px;color:#9aa4b2}
-pre{background:#1a212b;border:1px solid #2d3745;border-radius:8px;padding:14px;overflow:auto;font-size:14px}
-.card{background:#1a212b;border:1px solid #2d3745;border-radius:8px;padding:12px;margin:16px 0}
-.ok{color:#22c55e;font-weight:bold} .warn{color:#f59e0b;font-weight:bold} .err{color:#ef4444}
-a{color:#60a5fa} h3{margin-top:28px} li{margin:6px 0}
-</style></head><body><div class="wrap">
-<h1>CodeScout</h1>
-<p class="sub">Describe the code you need. We find it in open-source projects, test it, and give you only what you need, with credit to the authors.</p>
-<form method="post" onsubmit="document.getElementById('go').textContent='Searching... (can take a minute)'">
-<textarea name="request" placeholder="e.g. a function to validate email addresses" required>{{ req }}</textarea>
-<label><input type="checkbox" name="beta" {% if beta %}checked{% endif %}> Combine code from several projects (Beta)</label>
-<button id="go" type="submit">Find code</button>
+:root{--gold:#b8892b;--gold-light:#e8c872;--gold-pale:#f6ecd0;--cream:#fbf7ee;--ink:#2e2616;--muted:#7a6e55;--line:#ead9a8;--red:#9b2c2c}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font-family:"Segoe UI",Arial,sans-serif;min-height:100vh;background-color:var(--cream);
+background-image:radial-gradient(ellipse 55% 45% at 0% 0%,rgba(222,178,70,.28),transparent 70%),radial-gradient(ellipse 45% 40% at 100% 0%,rgba(255,255,255,.95),transparent 70%),radial-gradient(ellipse 45% 40% at 0% 100%,rgba(255,255,255,.95),transparent 70%),radial-gradient(ellipse 55% 45% at 100% 100%,rgba(222,178,70,.28),transparent 70%);background-attachment:fixed}
+a{color:#9a6f14;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+.shell{min-height:100vh;display:grid;grid-template-columns:258px minmax(0,1fr)}
+.sidebar{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding:24px 16px 18px;background:rgba(255,253,248,.93);border-right:1px solid var(--line);z-index:20}
+.brand{display:flex;align-items:center;gap:11px;padding:4px 10px 28px}
+.brand-mark{width:38px;height:38px;display:grid;place-items:center;border-radius:12px;background:linear-gradient(135deg,#e2b94f,#b8892b);color:white;font-family:Georgia,serif;font-size:21px;font-weight:700;box-shadow:0 4px 12px rgba(184,137,43,.25)}
+.brand-name{font:700 20px Georgia,"Times New Roman",serif;color:#765510;letter-spacing:.15px}
+.side-label{padding:4px 12px 10px;color:#a09275;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.1px}
+.nav{display:grid;gap:5px}
+.nav a{min-height:44px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:10px;color:#62563e;font-size:14px;font-weight:600}
+.nav a:hover{background:#fbf4e2;text-decoration:none}
+.nav a.active{background:var(--gold-pale);color:#6f5114}
+.nav-icon{width:20px;text-align:center;font-size:17px;line-height:1}
+.nav-count{margin-left:auto;padding:2px 8px;border:1px solid #ead9a8;border-radius:999px;color:#7a6e55;font-size:11px;font-weight:700}
+.side-bottom{margin-top:auto;padding:14px 12px 0;border-top:1px solid #eee3c6;color:var(--muted);font-size:12px;line-height:1.5}
+.side-bottom strong{display:block;margin-bottom:3px;color:#6f5114;font-size:13px}
+.main{min-width:0}
+.mobilebar{display:none}
+.content{width:min(100%,1020px);margin:0 auto;padding:42px 36px 32px}
+.page-heading{margin:0 0 24px}
+.page-heading h1{margin:0;font:700 34px Georgia,"Times New Roman",serif;letter-spacing:.2px;background:linear-gradient(90deg,#8a6414,#d4a73a,#8a6414);-webkit-background-clip:text;background-clip:text;color:transparent}
+.page-heading p{max-width:660px;color:var(--muted);margin:9px 0 0;line-height:1.55}
+.panel{background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 8px 28px rgba(150,110,20,.09)}
+textarea{display:block;width:100%;min-height:116px;background:#fffdf8;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:13px;font-size:16px;font-family:inherit;line-height:1.5;resize:vertical}
+textarea:focus,.searchbox:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px rgba(212,167,58,.2)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px}
+label{color:var(--muted);font-size:14px;cursor:pointer}
+input[type=checkbox]{accent-color:var(--gold);margin-right:6px}
+button{font-family:inherit}
+button.main,.button-main{display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#e2b94f,#b8892b);color:white;border:0;border-radius:10px;padding:11px 22px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(184,137,43,.28);text-decoration:none}
+button.main:hover,.button-main:hover{filter:brightness(1.06);text-decoration:none}
+button.ghost,.button-ghost{display:inline-flex;align-items:center;justify-content:center;background:#fff;color:#87621b;border:1px solid var(--gold-light);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;text-decoration:none}
+button.ghost:hover,.button-ghost:hover{background:var(--gold-pale);text-decoration:none}
+.button-danger{background:#fff;color:#9b3c32;border:1px solid #e5b9ae;border-radius:8px;padding:7px 11px;font-size:13px;font-weight:600;cursor:pointer}
+.button-danger:hover{background:#fff1ee}
+h2.section-title{font:700 21px Georgia,serif;margin:30px 0 11px;color:#6f5114}
+.status{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:24px;color:var(--muted);font-size:14px}
+.pill{display:inline-flex;border-radius:999px;padding:5px 11px;font-size:11px;font-weight:800;letter-spacing:.55px;text-transform:uppercase;white-space:nowrap}
+.pill.ok{background:linear-gradient(135deg,#e2b94f,#b8892b);color:#fff}
+.pill.warn{background:#fff8e7;color:#8c5b0c;border:1px solid #e5b36a}
+.pill.error{background:#fff0ee;color:#9b2c2c;border:1px solid #e2a6a6}
+.note{background:var(--gold-pale);border-left:4px solid var(--gold);border-radius:8px;padding:11px 14px;margin-top:14px;color:#5c4712;line-height:1.5;font-size:14px}
+.head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:28px 0 10px}
+.head h2{font:700 21px Georgia,serif;margin:0;color:#6f5114}
+pre{background:#fffdf8;border:1px solid var(--line);border-radius:12px;padding:15px;overflow:auto;font-size:13px;line-height:1.55;margin:0;color:#3a2f16;white-space:pre-wrap;overflow-wrap:anywhere}
+ul{padding-left:0;list-style:none;margin:0}
+li.item{background:rgba(255,255,255,.92);border:1px solid var(--line);border-radius:10px;padding:11px 14px;margin:8px 0;font-size:14px;line-height:1.5}
+li.item small{color:var(--muted)}
+details{margin-top:28px;background:rgba(255,255,255,.7);border:1px solid var(--line);border-radius:12px;padding:12px 16px}
+summary{cursor:pointer;color:#6f5114;font-weight:600}
+details pre{margin-top:12px;background:transparent;border:0;padding:0;font-size:12px;color:var(--muted)}
+.error-box{background:#fff;border:1px solid #e2a6a6;color:var(--red);border-radius:10px;padding:12px 14px;margin-top:22px;line-height:1.5}
+.foot{text-align:center;color:var(--muted);font-size:12px;margin-top:32px}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.toolbar p{margin:0;color:var(--muted);font-size:13px}
+.searchbox{width:min(100%,360px);min-height:42px;padding:9px 12px;border:1px solid var(--line);border-radius:9px;background:#fffdf8;font-family:inherit;font-size:14px;color:var(--ink)}
+.history-list{display:grid;gap:10px}
+.history-card{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px;padding:16px 18px;background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:13px;box-shadow:0 4px 14px rgba(150,110,20,.045)}
+.history-main{min-width:0}
+.history-query{display:block;color:var(--ink);font-weight:700;font-size:15px;line-height:1.45;overflow-wrap:anywhere}
+.history-meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:9px;color:var(--muted);font-size:12px}
+.history-actions{display:flex;align-items:center;justify-content:flex-end;gap:7px;flex-wrap:wrap}
+.empty{padding:32px 20px;text-align:center;background:rgba(255,255,255,.72);border:1px dashed #d9c58f;border-radius:14px;color:var(--muted);line-height:1.6}
+.empty strong{display:block;margin-bottom:5px;color:#6f5114;font:700 19px Georgia,serif}
+.detail-request{font-size:17px;font-weight:650;line-height:1.55;margin:0;color:#3d321c;overflow-wrap:anywhere}
+.detail-meta{margin-top:9px;color:var(--muted);font-size:13px}
+.file-card{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 18px;background:#fff;border:1px solid var(--line);border-radius:12px;margin:9px 0}
+.file-title{font-weight:700;color:#4b3c20}.file-meta{font-size:12px;color:var(--muted);margin-top:4px}
+.overlay{display:none}
+@media(max-width:850px){.shell{grid-template-columns:224px minmax(0,1fr)}.content{padding:34px 24px 28px}}
+@media(max-width:680px){.shell{display:block}.sidebar{position:fixed;left:0;top:0;width:min(82vw,285px);transform:translateX(-105%);transition:transform .2s ease;box-shadow:12px 0 30px rgba(50,35,8,.13)}body.sidebar-open .sidebar{transform:translateX(0)}.mobilebar{height:58px;display:flex;align-items:center;gap:12px;padding:0 17px;background:rgba(255,253,248,.94);border-bottom:1px solid var(--line)}.menu-button{width:36px;height:36px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#6f5114;font-size:20px;cursor:pointer}.mobilebar span{font:700 17px Georgia,serif;color:#765510}.content{padding:28px 17px 24px}.page-heading h1{font-size:30px}.history-card{grid-template-columns:minmax(0,1fr)}.history-actions{justify-content:flex-start}.overlay{position:fixed;inset:0;background:rgba(35,26,10,.28);z-index:15}body.sidebar-open .overlay{display:block}}
+@media(max-width:420px){.row{align-items:stretch}.row .main{width:100%}.panel{padding:15px}.toolbar{align-items:stretch}.searchbox{width:100%}.file-card{align-items:flex-start;flex-direction:column}}
+</style></head>
+<body>
+<div class="shell">
+<aside class="sidebar" id="sidebar" aria-label="Main navigation">
+  <a class="brand" href="{{ url_for('home') }}" aria-label="CodeScout home" style="text-decoration:none">
+    <span class="brand-mark" aria-hidden="true">C</span><span class="brand-name">CodeScout</span>
+  </a>
+  <div class="side-label">Workspace</div>
+  <nav class="nav">
+    <a class="{{ 'active' if active == 'home' else '' }}" href="{{ url_for('home') }}"><span class="nav-icon" aria-hidden="true">⌕</span>New search</a>
+    <a class="{{ 'active' if active == 'history' else '' }}" href="{{ url_for('history') }}"><span class="nav-icon" aria-hidden="true">↶</span>History<span class="nav-count">{{ history_count }}</span></a>
+    <a class="{{ 'active' if active == 'output' else '' }}" href="{{ url_for('output') }}"><span class="nav-icon" aria-hidden="true">▤</span>Saved output</a>
+  </nav>
+  <div class="side-bottom"><strong>Your workspace</strong>Search history is saved locally with this project.</div>
+</aside>
+<div class="overlay" id="overlay" aria-hidden="true"></div>
+<div class="main">
+  <header class="mobilebar"><button class="menu-button" id="menu-toggle" type="button" aria-label="Open navigation" aria-expanded="false">☰</button><span>CodeScout</span></header>
+  <main class="content">{% block content %}{% endblock %}<div class="foot">CodeScout · Open-source code, with credits</div></main>
+</div>
+</div>
+<script>
+(function(){const toggle=document.getElementById('menu-toggle'),overlay=document.getElementById('overlay');function close(){document.body.classList.remove('sidebar-open');if(toggle)toggle.setAttribute('aria-expanded','false')}if(toggle)toggle.addEventListener('click',function(){const open=document.body.classList.toggle('sidebar-open');toggle.setAttribute('aria-expanded',String(open))});if(overlay)overlay.addEventListener('click',close);document.querySelectorAll('.sidebar .nav a').forEach(function(link){link.addEventListener('click',close)})})();
+</script>
+{% block scripts %}{% endblock %}
+</body></html>""",
+    "home.html": """{% extends 'base.html' %}
+{% block title %}New search{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Find code that fits</h1><p>Describe the Python code you need. CodeScout searches open-source projects, checks licenses, tests the result, and keeps the original credits attached.</p></header>
+<form class="panel" method="post" onsubmit="var b=document.getElementById('go');b.textContent='Searching… (this can take a minute)';b.disabled=true;">
+  <textarea name="request" placeholder="e.g. a function to validate email addresses" required aria-label="Describe the code you need">{{ req }}</textarea>
+  <div class="row"><label><input type="checkbox" name="beta" {% if beta %}checked{% endif %}>Combine code from several projects (Beta)</label><button class="main" id="go" type="submit">Find code</button></div>
 </form>
-{% if logs %}<h3>What the agents did</h3><pre>{% for l in logs %}{{ l }}
-{% endfor %}</pre>{% endif %}
 {% if data %}
-{% if data.ok %}
-{% set r = data.result %}
-<div class="card"><span class="{{ 'ok' if r.test.passed else 'warn' }}">{{ 'TESTED' if r.test.passed else 'NOT FULLY VERIFIED' }}</span> - {{ r.test.summary }}</div>
-{% if data.warning %}<p class="warn">{{ data.warning }}</p>{% endif %}
-<h3>Your code</h3>
-<button onclick="navigator.clipboard.writeText(document.getElementById('code').innerText)">Copy code</button>
-<pre id="code">{{ r.code }}</pre>
-<h3>Credits</h3>
-<ul>{% for s in r.sources %}<li><a href="{{ s.url }}" target="_blank">{{ s.repo }}</a> by {{ s.author }} - License: {{ s.license }}</li>{% endfor %}</ul>
-<p class="sub">Saved to the output folder: result.py and CREDITS.md</p>
-{% if data.ranked %}<h3>Top repositories found</h3>
-<ul>{% for x in data.ranked %}<li><a href="{{ x.url }}" target="_blank">{{ x.name }}</a> - rating {{ x.score }}/5 - {{ x.stars }} GitHub stars - {{ x.license }}</li>{% endfor %}</ul>{% endif %}
-{% else %}<p class="err">{{ data.error }}</p>{% endif %}
+  {% if data.ok %}{% set r = data.result %}
+  <div class="status"><span class="pill {{ 'ok' if r.test.passed else 'warn' }}">{{ 'Tested' if r.test.passed else 'Review needed' }}</span><span>{{ r.test.summary }}</span></div>
+  {% if data.warning %}<div class="note">{{ data.warning }}</div>{% endif %}
+  <div class="head"><h2>Your code</h2><button class="ghost" type="button" onclick="navigator.clipboard.writeText(document.getElementById('code').innerText).then(()=>this.textContent='Copied!')">Copy code</button></div>
+  <pre id="code">{{ r.code }}</pre>
+  <h2 class="section-title">Credits</h2>
+  <ul>{% for s in r.sources %}<li class="item"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.repo }}</a> by {{ s.author }} <small>· License: {{ s.license }}</small></li>{% endfor %}</ul>
+  <p class="foot">Latest result saved under Saved output: result.py and CREDITS.md</p>
+  {% if data.ranked %}<h2 class="section-title">Top repositories found</h2><ul>{% for x in data.ranked %}<li class="item"><a href="{{ x.url }}" target="_blank" rel="noopener noreferrer">{{ x.name }}</a> <small>· rating {{ x.score }}/5 · {{ x.stars }} stars · {{ x.license }}</small></li>{% endfor %}</ul>{% endif %}
+  {% else %}<div class="error-box">{{ data.error }}</div>{% endif %}
 {% endif %}
-</div></body></html>"""
+{% if logs %}<details {% if data and not data.ok %}open{% endif %}><summary>What the agents did</summary><pre>{% for l in logs %}{{ l }}
+{% endfor %}</pre></details>{% endif %}
+{% endblock %}""",
+    "history.html": """{% extends 'base.html' %}
+{% block title %}History{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Search history</h1><p>Revisit a result, copy its code, or run the same request again. Entries are stored in this project’s output folder.</p></header>
+<div class="toolbar"><p>{{ entries|length }} saved {{ 'search' if entries|length == 1 else 'searches' }}</p>{% if entries %}<input class="searchbox" id="history-filter" type="search" placeholder="Filter by request or repository…" aria-label="Filter search history">{% endif %}</div>
+{% if entries %}<div class="history-list" id="history-list">
+{% for item in entries %}<article class="history-card" data-query="{{ (item.request ~ ' ' ~ (item.result.sources|map(attribute='repo')|join(' ') if item.result else ''))|lower }}">
+  <div class="history-main"><a class="history-query" href="{{ url_for('history_detail', entry_id=item.id) }}">{{ item.request }}</a><div class="history-meta"><span class="pill {{ 'ok' if item.status == 'tested' else ('warn' if item.status == 'review' else 'error') }}">{{ {'tested':'Tested','review':'Review needed','error':'No result'}[item.status] }}</span><time class="local-time" datetime="{{ item.created_at }}">{{ item.created_at }}</time>{% if item.beta %}<span>Combine mode</span>{% endif %}</div></div>
+  <div class="history-actions"><a class="button-ghost" href="{{ url_for('history_detail', entry_id=item.id) }}">View result</a><a class="button-ghost" href="{{ url_for('home', reuse=item.id) }}">Run again</a><form method="post" action="{{ url_for('delete_history', entry_id=item.id) }}" onsubmit="return confirm('Delete this search from history?')"><button class="button-danger" type="submit">Delete</button></form></div>
+</article>{% endfor %}</div><div class="empty" id="filter-empty" hidden><strong>No matching searches</strong>Try another word or clear the filter.</div>
+{% else %}<div class="empty"><strong>Your history will show up here</strong>Run a search to keep its request, result, credits, and test status here.<br><br><a class="button-main" href="{{ url_for('home') }}">Start a search</a></div>{% endif %}
+{% endblock %}
+{% block scripts %}<script>(function(){document.querySelectorAll('.local-time').forEach(function(el){const d=new Date(el.dateTime);if(!Number.isNaN(d.getTime()))el.textContent=d.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})});const input=document.getElementById('history-filter'),list=document.getElementById('history-list'),empty=document.getElementById('filter-empty');if(!input||!list)return;input.addEventListener('input',function(){const q=input.value.trim().toLowerCase();let shown=0;list.querySelectorAll('.history-card').forEach(function(card){const match=card.dataset.query.includes(q);card.hidden=!match;if(match)shown++});empty.hidden=shown!==0})})();</script>{% endblock %}""",
+    "detail.html": """{% extends 'base.html' %}
+{% block title %}Search result{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Search details</h1><p><a href="{{ url_for('history') }}">← Back to history</a></p></header>
+<section class="panel"><p class="detail-request">{{ item.request }}</p><div class="detail-meta"><time class="local-time" datetime="{{ item.created_at }}">{{ item.created_at }}</time>{% if item.beta %} · Combine mode{% endif %}</div>
+  <div class="status"><span class="pill {{ 'ok' if item.status == 'tested' else ('warn' if item.status == 'review' else 'error') }}">{{ {'tested':'Tested','review':'Review needed','error':'No result'}[item.status] }}</span><span>{{ item.test_summary }}</span></div>
+  {% if item.warning %}<div class="note">{{ item.warning }}</div>{% endif %}
+  {% if item.result %}<div class="head"><h2>Your code</h2><button class="ghost" type="button" onclick="navigator.clipboard.writeText(document.getElementById('code').innerText).then(()=>this.textContent='Copied!')">Copy code</button></div><pre id="code">{{ item.result.code }}</pre>
+    <h2 class="section-title">Credits</h2><ul>{% for s in item.result.sources %}<li class="item"><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.repo }}</a> by {{ s.author }} <small>· License: {{ s.license }}{% if s.path %} · File: {{ s.path }}{% endif %}</small></li>{% endfor %}</ul>
+    {% if item.ranked %}<h2 class="section-title">Top repositories found</h2><ul>{% for x in item.ranked %}<li class="item"><a href="{{ x.url }}" target="_blank" rel="noopener noreferrer">{{ x.name }}</a> <small>· rating {{ x.score }}/5 · {{ x.stars }} stars · {{ x.license }}</small></li>{% endfor %}</ul>{% endif %}
+  {% else %}<div class="error-box">{{ item.error }}</div>{% endif %}
+  {% if item.logs %}<details><summary>What the agents did</summary><pre>{% for line in item.logs %}{{ line }}
+{% endfor %}</pre></details>{% endif %}
+  <div class="row"><a class="button-main" href="{{ url_for('home', reuse=item.id) }}">Run this search again</a><form method="post" action="{{ url_for('delete_history', entry_id=item.id) }}" onsubmit="return confirm('Delete this search from history?')"><button class="button-danger" type="submit">Delete from history</button></form></div>
+</section>
+{% endblock %}
+{% block scripts %}<script>document.querySelectorAll('.local-time').forEach(function(el){const d=new Date(el.dateTime);if(!Number.isNaN(d.getTime()))el.textContent=d.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})});</script>{% endblock %}""",
+    "output.html": """{% extends 'base.html' %}
+{% block title %}Saved output{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Saved output</h1><p>Download the latest code result and its source credits from this project.</p></header>
+{% if files %}<div class="panel">{% for file in files %}<div class="file-card"><div><div class="file-title">{{ file.name }}</div><div class="file-meta">{{ file.size }} · Updated <time class="local-time" datetime="{{ file.modified }}">{{ file.modified }}</time></div></div><a class="button-ghost" href="{{ url_for('download_output', filename=file.name) }}">Download</a></div>{% endfor %}<p class="foot" style="margin-bottom:0">Each successful search updates the latest result files. Earlier results remain in History.</p></div>{% else %}<div class="empty"><strong>No output files yet</strong>Run a search and CodeScout will save the code and credits here.<br><br><a class="button-main" href="{{ url_for('home') }}">Start a search</a></div>{% endif %}
+{% endblock %}
+{% block scripts %}<script>document.querySelectorAll('.local-time').forEach(function(el){const d=new Date(el.dateTime);if(!Number.isNaN(d.getTime()))el.textContent=d.toLocaleString([], {dateStyle:'medium',timeStyle:'short'})});</script>{% endblock %}""",
+}
+app.jinja_loader = DictLoader(TEMPLATES)
+
+
+def load_history():
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as history_file:
+            entries = json.load(history_file)
+        return entries if isinstance(entries, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_history(entries):
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    temporary_path = HISTORY_FILE + ".tmp"
+    with open(temporary_path, "w", encoding="utf-8") as history_file:
+        json.dump(entries, history_file, ensure_ascii=False, indent=2)
+    os.replace(temporary_path, HISTORY_FILE)
+
+
+def add_history(request_text, beta, data, logs):
+    result = data.get("result") if data.get("ok") else None
+    if not result:
+        status = "error"
+        test_summary = data.get("error", "No result was returned.")
+    elif result.get("test", {}).get("passed"):
+        status = "tested"
+        test_summary = result["test"].get("summary", "Tests passed.")
+    else:
+        status = "review"
+        test_summary = result.get("test", {}).get("summary", "Review this result before using it.")
+
+    item = {
+        "id": uuid.uuid4().hex,
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "request": request_text,
+        "beta": beta,
+        "status": status,
+        "test_summary": test_summary,
+        "error": data.get("error", ""),
+        "warning": data.get("warning", ""),
+        "result": result,
+        "ranked": data.get("ranked", []),
+        "logs": logs,
+    }
+    with HISTORY_LOCK:
+        entries = load_history()
+        entries.insert(0, item)
+        save_history(entries)
+    return item
+
+
+@app.context_processor
+def sidebar_context():
+    with HISTORY_LOCK:
+        count = len(load_history())
+    return {"history_count": count}
 
 
 @app.route("/", methods=["GET", "POST"])
@@ -57,7 +254,64 @@ def home():
             data = runner(req, logs.append)
             if data.get("ok"):
                 save_output(data["result"])
-    return render_template_string(PAGE, req=req, beta=beta, logs=logs, data=data)
+            add_history(req, beta, data, logs)
+    else:
+        reuse_id = request.args.get("reuse")
+        if reuse_id:
+            with HISTORY_LOCK:
+                item = next((entry for entry in load_history() if entry.get("id") == reuse_id), None)
+            if item:
+                req, beta = item.get("request", ""), bool(item.get("beta"))
+    return render_template("home.html", req=req, beta=beta, logs=logs, data=data, active="home")
+
+
+@app.route("/history")
+def history():
+    with HISTORY_LOCK:
+        entries = load_history()
+    return render_template("history.html", entries=entries, active="history")
+
+
+@app.route("/history/<entry_id>")
+def history_detail(entry_id):
+    with HISTORY_LOCK:
+        item = next((entry for entry in load_history() if entry.get("id") == entry_id), None)
+    if not item:
+        abort(404)
+    return render_template("detail.html", item=item, active="history")
+
+
+@app.post("/history/<entry_id>/delete")
+def delete_history(entry_id):
+    with HISTORY_LOCK:
+        entries = load_history()
+        remaining = [entry for entry in entries if entry.get("id") != entry_id]
+        if len(remaining) == len(entries):
+            abort(404)
+        save_history(remaining)
+    return redirect(url_for("history"))
+
+
+@app.route("/output")
+def output():
+    files = []
+    for name in ("result.py", "CREDITS.md"):
+        path = os.path.join(OUTPUT_DIR, name)
+        if os.path.isfile(path):
+            stat = os.stat(path)
+            files.append({
+                "name": name,
+                "size": f"{stat.st_size:,} bytes",
+                "modified": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+            })
+    return render_template("output.html", files=files, active="output")
+
+
+@app.route("/output/<filename>")
+def download_output(filename):
+    if filename not in {"result.py", "CREDITS.md"}:
+        abort(404)
+    return send_from_directory(OUTPUT_DIR, filename, as_attachment=True)
 
 
 if __name__ == "__main__":

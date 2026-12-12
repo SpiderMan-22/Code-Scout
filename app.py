@@ -177,7 +177,7 @@ details pre{margin-top:12px;background:transparent;border:0;padding:0;font-size:
 <header class="page-heading"><h1>Find code that fits</h1><p>Describe the Python code you need. CodeScout searches open-source projects, checks licenses, tests the result, and keeps the original credits attached.</p></header>
 <form class="panel" method="post" onsubmit="var b=document.getElementById('go');b.textContent='Searching… (this can take a minute)';b.disabled=true;">
   <textarea name="request" placeholder="e.g. a function to validate email addresses" required aria-label="Describe the code you need">{{ req }}</textarea>
-  <div class="row"><label><input type="checkbox" name="beta" {% if beta %}checked{% endif %}>Combine code from several projects (Beta)</label><button class="main" id="go" type="submit">Find code</button></div>
+  <div class="row"><label><input type="checkbox" name="beta" {% if beta %}checked{% endif %}>Combine code from several projects (Beta — try if a regular search finds no usable results; unsafe repos stay filtered)</label><button class="main" id="go" type="submit">Find code</button></div>
 </form>
 {% if data %}
   {% if data.ok %}{% set r = data.result %}

@@ -2,3 +2,4 @@ requests
 python-dotenv
 flask
 numpy
+gunicorn

@@ -17,3 +17,7 @@ services:
         sync: false
       - key: OPENROUTER_MODEL
         value: google/gemini-2.5-flash
+      - key: RENDER_API_KEY
+        sync: false
+      - key: RENDER_WORKSPACE_ID
+        sync: false

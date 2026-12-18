@@ -13,8 +13,6 @@ OPENROUTER_API_KEY = _clean(os.getenv("OPENROUTER_API_KEY"))
 # Any model name from openrouter.ai/models. Change it in .env with OPENROUTER_MODEL=...
 OPENROUTER_MODEL = _clean(os.getenv("OPENROUTER_MODEL")) or "google/gemini-2.5-flash"
 GITHUB_TOKEN = _clean(os.getenv("GITHUB_TOKEN"))
-RENDER_API_KEY = _clean(os.getenv("RENDER_API_KEY"))
-RENDER_WORKSPACE_ID = _clean(os.getenv("RENDER_WORKSPACE_ID"))
 
 PERMISSIVE_LICENSES = {
     "mit", "apache-2.0", "bsd-2-clause", "bsd-3-clause",

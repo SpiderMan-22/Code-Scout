@@ -165,12 +165,12 @@ def _credit_header(results):
     return "\n".join(lines) + "\n\n"
 
 
-def _run_combined(code, tests, packages=None):
+def _run_combined(code, tests, python):
     source = code
     if tests:
         source += "\n\n# ---- tests ----\n" + tests + "\nprint('TESTS_OK')"
-    ok, message = sandbox_agent.smoke_test(source, timeout=30, packages=packages, tail=1500)
-    if ok and tests and "TESTS_OK" not in message.splitlines():
+    ok, message = sandbox_agent.smoke_test(source, timeout=30, python=python, tail=1500)
+    if ok and tests and "TESTS_OK" not in message:
         ok, message = False, "The code stopped before the tests finished (did it call exit()?)"
     return ok, message
 
@@ -204,36 +204,42 @@ def combine_code(request, log=print):
     if not code:
         return {"ok": False, "error": "The Integration Agent did not return any code. Try again."}
 
+    env_folder, python, installed = None, None, []
     passed, message, rounds_used = False, "", 0
-    for attempt in range(MAX_FIX_ROUNDS + 1):
-        packages = sandbox_agent.clean_packages(deps)
-        if packages:
-            log("[8] Sandbox Agent: installing dependencies inside the isolated sandbox: "
-                + ", ".join(packages))
-        log("[9] Sandbox Agent: testing the merged system in an isolated sandbox")
-        passed, message = _run_combined(code, tests, packages)
-        if passed:
-            break
-        log("    failed: " + message[-200:].replace("\n", " "))
-        infrastructure_error = any(marker in message.lower() for marker in (
-            "secure testing is not configured", "secure sandbox", "secure code tester is busy",
-            "could not confirm sandbox cleanup", "sandbox error",
-        ))
-        if infrastructure_error or attempt == MAX_FIX_ROUNDS:
-            break
-        rounds_used = attempt + 1
-        log(f"[10] Integration Agent: fixing the errors (attempt {rounds_used} of {MAX_FIX_ROUNDS})")
-        try:
-            fixed = llm.ask(FIX_PROMPT.format(code=code, tests=tests, error=message))
-        except Exception as error:
-            message += f" (the AI could not be reached to fix it: {error})"
-            break
-        new_deps, new_code, new_tests, new_notes = _parse_reply(fixed)
-        if not new_code:
-            break
-        code, tests = new_code, new_tests
-        deps = list(dict.fromkeys(deps + new_deps))
-        notes = new_notes or notes
+    try:
+        for attempt in range(MAX_FIX_ROUNDS + 1):
+            packages = sandbox_agent.clean_packages(deps)
+            if packages and packages != installed:
+                log("[8] Sandbox Agent: installing dependencies in a throwaway environment: "
+                    + ", ".join(packages))
+                sandbox_agent.drop_env(env_folder)
+                env_folder, python, install_error = sandbox_agent.make_env(packages)
+                installed = packages if python else []
+                if not python:
+                    passed, message = False, f"Could not install {', '.join(packages)}: {install_error}"
+            if not packages or python:
+                log("[9] Sandbox Agent: testing the merged system")
+                passed, message = _run_combined(code, tests, python)
+            if passed:
+                break
+            log("    failed: " + message[-200:].replace("\n", " "))
+            if attempt == MAX_FIX_ROUNDS:
+                break
+            rounds_used = attempt + 1
+            log(f"[10] Integration Agent: fixing the errors (attempt {rounds_used} of {MAX_FIX_ROUNDS})")
+            try:
+                fixed = llm.ask(FIX_PROMPT.format(code=code, tests=tests, error=message))
+            except Exception as error:
+                message += f" (the AI could not be reached to fix it: {error})"
+                break
+            new_deps, new_code, new_tests, new_notes = _parse_reply(fixed)
+            if not new_code:
+                break
+            code, tests = new_code, new_tests
+            deps = list(dict.fromkeys(deps + new_deps))
+            notes = new_notes or notes
+    finally:
+        sandbox_agent.drop_env(env_folder)
 
     if passed:
         summary = "Merged system runs and the AI-written tests passed"
@@ -247,9 +253,8 @@ def combine_code(request, log=print):
     warning = "Beta: AI-merged code from several projects. Review it before using."
     if notes:
         warning += " " + notes
-    packages = sandbox_agent.clean_packages(deps)
-    if packages:
-        warning += " To run it locally you need: pip install " + " ".join(packages)
+    if installed:
+        warning += " To run it you need: pip install " + " ".join(installed)
     if not passed:
         warning += " It did NOT pass testing, so treat it as a draft."
     combined = {"name": "combined", "code": _credit_header(results) + code + "\n",

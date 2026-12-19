@@ -7,7 +7,7 @@ from config import OPENROUTER_API_KEY, OPENROUTER_MODEL
 URL = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def ask(prompt, json_mode=False, system=None, max_tokens=None):
+def ask(prompt, json_mode=False, system=None, max_tokens=None, timeout=(8, 40)):
     # Sends one prompt to OpenRouter and returns the reply text.
     if not OPENROUTER_API_KEY:
         raise RuntimeError("No OpenRouter key found in .env (OPENROUTER_API_KEY)")
@@ -30,7 +30,7 @@ def ask(prompt, json_mode=False, system=None, max_tokens=None):
         if use_json:
             body["response_format"] = {"type": "json_object"}
         try:
-            r = requests.post(URL, headers=headers, json=body, timeout=(8, 40))
+            r = requests.post(URL, headers=headers, json=body, timeout=timeout)
         except requests.RequestException as error:
             raise RuntimeError(f"Could not reach OpenRouter: {error}")
         if r.status_code == 200:

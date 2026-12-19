@@ -56,6 +56,35 @@ a{color:#9a6f14;text-decoration:none;font-weight:600}a:hover{text-decoration:und
 .panel{background:rgba(255,255,255,.9);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:0 8px 28px rgba(150,110,20,.09)}
 textarea{display:block;width:100%;min-height:116px;background:#fffdf8;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:13px;font-size:16px;font-family:inherit;line-height:1.5;resize:vertical}
 textarea:focus,.searchbox:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px rgba(212,167,58,.2)}
+.shortcut-hint{display:block;margin-top:6px;color:var(--muted);font-size:12px}
+.search-scene{margin-top:16px;padding:12px 16px;background:rgba(255,255,255,.85);border:1px solid var(--line);border-radius:13px;box-shadow:0 5px 18px rgba(150,110,20,.06)}
+.search-scene[hidden]{display:none!important}
+.scout-stage{position:relative;height:104px;overflow:hidden;border-radius:9px;background:linear-gradient(180deg,#fffdf8,#fbf4e2)}
+.repo-pile{position:absolute;z-index:2;left:40%;bottom:8px;width:112px;height:72px}
+.repo-file{position:absolute;bottom:0;width:66px;height:56px;display:grid;place-items:center;border:1px solid #d9bf78;border-radius:6px 6px 3px 3px;background:#fff;color:#85631d;font:700 9px ui-monospace,monospace;box-shadow:0 2px 5px rgba(80,60,20,.1)}
+.repo-file.one{left:0;transform:rotate(-11deg)}.repo-file.two{left:18px;bottom:5px;background:#fff9e9;transform:rotate(8deg)}.repo-file.three{left:36px;bottom:1px;transform:rotate(-2deg)}
+.scout-person{position:absolute;z-index:1;left:12%;bottom:4px;width:50px;height:76px;transform-origin:50% 90%;animation:scout-adventure 5s ease-in-out infinite}
+.scout-person svg{display:block;width:100%;height:100%}
+.scout-smoke{position:absolute;left:-18px;bottom:7px;width:18px;height:16px;opacity:0;animation:smoke-run 5s linear infinite}
+.scout-smoke i{position:absolute;bottom:0;width:8px;height:8px;border-radius:50%;background:#b9b4a6;opacity:0;animation:smoke-puff .48s ease-out infinite}
+.scout-smoke i:nth-child(2){left:5px;bottom:5px;animation-delay:.16s}.scout-smoke i:nth-child(3){left:10px;bottom:0;animation-delay:.32s}
+.scout-bubble{position:absolute;z-index:4;left:47%;bottom:74px;padding:3px 8px;border-radius:10px;background:#fff;border:1px solid var(--line);color:#785a17;font-size:11px;font-weight:700;opacity:0;animation:scout-oops 5s infinite}
+.recycle-bin{position:absolute;right:9%;bottom:8px;width:54px;height:46px;display:grid;place-items:center;border:2px solid #b8892b;border-top:0;border-radius:4px 4px 9px 9px;background:#f6ecd0;color:#8a6414;font-size:21px}
+.recycle-bin:before{content:"";position:absolute;top:-5px;left:-4px;width:58px;height:6px;border-radius:4px;background:#b8892b}
+.recycle-bin>span:first-child{position:absolute;z-index:2;top:2px;font-size:15px}
+.recycle-bin small{position:absolute;z-index:3;bottom:2px;font-size:8px;font-weight:700;text-transform:uppercase;letter-spacing:.4px}
+.bin-stash{position:absolute;z-index:1;top:21px;width:7px;height:8px;border:1px solid #9b7428;border-radius:1px;background:#e6c66b;opacity:0;animation:stash-file 5s steps(1,end) infinite}
+.bin-stash.one{left:10px}.bin-stash.two{left:22px;background:#c7d8d2;animation-delay:.3s}.bin-stash.three{left:34px;background:#e7b49b;animation-delay:.6s}
+.discard-file{position:absolute;z-index:3;left:var(--file-start-x);bottom:var(--file-start-y);padding:3px 5px;border:1px solid #d9bf78;border-radius:4px;background:#fff;color:#85631d;font:700 9px ui-monospace,monospace;white-space:nowrap;opacity:0;animation:scout-toss 5s ease-in-out infinite}
+.discard-file.one{--file-start-x:24%;--file-start-y:20px}.discard-file.two{--file-start-x:57%;--file-start-y:52px;animation-delay:.3s}.discard-file.three{--file-start-x:75%;--file-start-y:30px;animation-delay:.6s}
+.scout-status{margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.4}
+@keyframes scout-adventure{0%,4%{left:12%;transform:translateY(0) rotate(0)}22%{left:39%;transform:translateY(-2px) rotate(5deg)}27%{left:42%;transform:translateY(6px) rotate(40deg)}32%,38%{left:43%;transform:translateY(23px) rotate(88deg) scale(.78);opacity:.12}45%{left:55%;transform:translateY(0) rotate(0) scale(1);opacity:1}53%,68%{left:61%;transform:translateY(0) rotate(0)}76%{left:61%;transform:translateY(-2px) rotate(-5deg)}94%,100%{left:12%;transform:translateY(0) rotate(0)}}
+@keyframes smoke-run{0%,5%,23%,82%,96%,100%{opacity:0}7%,21%,85%,94%{opacity:1}}
+@keyframes smoke-puff{0%{transform:translateX(0) scale(.45);opacity:.55}100%{transform:translateX(-18px) scale(1.35);opacity:0}}
+@keyframes scout-oops{0%,26%,42%,100%{opacity:0;transform:translateY(5px)}30%,38%{opacity:1;transform:translateY(0)}}
+@keyframes scout-toss{0%,43%,100%{left:var(--file-start-x);bottom:var(--file-start-y);opacity:0;transform:translate(0,0) rotate(0)}47%{left:var(--file-start-x);bottom:var(--file-start-y);opacity:1}53%{left:calc(var(--file-start-x) + 8%);bottom:72px;opacity:1;transform:translate(-4px,0) rotate(160deg)}59%{left:78%;bottom:40px;opacity:1;transform:translate(8px,0) rotate(310deg)}65%{left:82%;bottom:12px;opacity:1;transform:translate(0,0) rotate(500deg)}69%,98%{left:82%;bottom:10px;opacity:0;transform:rotate(540deg)}}
+@keyframes stash-file{0%,68%,100%{opacity:0}72%,98%{opacity:1}}
+@media(prefers-reduced-motion:reduce){.scout-person,.scout-bubble,.discard-file,.scout-smoke i,.bin-stash{animation:none!important}.scout-person{left:12%;transform:none;opacity:1}.scout-bubble,.discard-file,.scout-smoke i,.bin-stash{display:none}}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px}
 label{color:var(--muted);font-size:14px;cursor:pointer}
 input[type=checkbox]{accent-color:var(--gold);margin-right:6px}
@@ -174,11 +203,37 @@ details pre{margin-top:12px;background:transparent;border:0;padding:0;font-size:
     "home.html": """{% extends 'base.html' %}
 {% block title %}New search{% endblock %}
 {% block content %}
-<header class="page-heading"><h1>Find code that fits</h1><p>Describe the Python code you need. CodeScout searches open-source projects, checks licenses, tests the result, and keeps the original credits attached.</p></header>
+<header class="page-heading"><h1>Find code that fits</h1><p>Describe the Python code you need. CodeScout searches open-source projects, checks licenses, tries to run the extracted code locally, and keeps the original credits attached.</p></header>
 <form class="panel" method="post" onsubmit="var b=document.getElementById('go');b.textContent='Searching… (this can take a minute)';b.disabled=true;">
   <textarea name="request" placeholder="e.g. a function to validate email addresses" required aria-label="Describe the code you need">{{ req }}</textarea>
+  <small class="shortcut-hint">Press Enter to search · Shift+Enter for a new line</small>
   <div class="row"><label><input type="checkbox" name="beta" {% if beta %}checked{% endif %}>Combine code from several projects (Beta — try if a regular search finds no usable results; unsafe repos stay filtered)</label><button class="main" id="go" type="submit">Find code</button></div>
 </form>
+<section class="search-scene" id="scout-loading" role="status" aria-live="polite" hidden>
+  <div class="scout-stage" aria-hidden="true">
+    <div class="repo-pile"><span class="repo-file one">README.md</span><span class="repo-file two">models.py</span><span class="repo-file three">useful.py</span></div>
+    <span class="scout-bubble">whoa!</span>
+    <span class="scout-person" aria-hidden="true">
+    <span class="scout-smoke"><i></i><i></i><i></i></span>
+    <svg viewBox="0 0 64 88">
+      <ellipse cx="31" cy="83" rx="19" ry="4" fill="#d9c58f"/>
+      <path d="M21 59h9v20h-8zM35 59h9l2 20h-8z" fill="#4a463d"/>
+      <path d="M19 77h12v5H17c-2 0-2-4 2-5zm17 0h11l5 5H37z" fill="#65451b"/>
+      <path d="M17 38q14-9 29 1l4 23q-17 8-37 0z" fill="#bd8b30" stroke="#8c641e" stroke-width="2"/>
+      <path d="M25 34v8h12v-8" fill="#e8b98d"/>
+      <circle cx="31" cy="25" r="15" fill="#f1c9a2" stroke="#8c641e" stroke-width="2"/>
+      <path d="M16 23q1-17 17-16 12 1 14 15l-8-5-17 1z" fill="#76551c"/>
+      <path d="M12 23q19-8 39 0l-2 4q-18-5-36 1z" fill="#d5a23a" stroke="#8c641e" stroke-width="2"/>
+      <circle cx="26" cy="26" r="1.5" fill="#382b19"/><circle cx="37" cy="26" r="1.5" fill="#382b19"/>
+      <path d="M27 33q4 3 8 0" fill="none" stroke="#9b5b43" stroke-width="1.5" stroke-linecap="round"/>
+      <path d="M43 44l7 7" stroke="#65451b" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="53" cy="55" r="7" fill="none" stroke="#6c8590" stroke-width="3"/><path d="M58 60l4 5" stroke="#6c8590" stroke-width="3" stroke-linecap="round"/>
+    </svg></span>
+    <span class="discard-file one">???_old.py</span><span class="discard-file two">final-final-7.tmp</span><span class="discard-file three">copy(9).pyc</span>
+    <div class="recycle-bin"><span>♻</span><i class="bin-stash one"></i><i class="bin-stash two"></i><i class="bin-stash three"></i><small>bin</small></div>
+  </div>
+  <p class="scout-status" id="scout-status-text">Searching repositories…</p>
+</section>
 {% if data %}
   {% if data.ok %}{% set r = data.result %}
   <div class="status"><span class="pill {{ 'ok' if r.test.passed else 'warn' }}">{{ 'Tested' if r.test.passed else 'Review needed' }}</span><span>{{ r.test.summary }}</span></div>
@@ -197,7 +252,8 @@ details pre{margin-top:12px;background:transparent;border:0;padding:0;font-size:
 {% endif %}
 {% if logs %}<details {% if data and not data.ok %}open{% endif %}><summary>What the agents did</summary><pre>{% for l in logs %}{{ l }}
 {% endfor %}</pre></details>{% endif %}
-{% endblock %}""",
+{% endblock %}
+{% block scripts %}<script>(function(){const field=document.querySelector('textarea[name="request"]');if(!field||!field.form)return;const form=field.form;field.addEventListener('keydown',function(event){if(event.key!=='Enter'||event.shiftKey||event.isComposing||event.keyCode===229)return;event.preventDefault();form.requestSubmit()});form.addEventListener('submit',function(){const scene=document.getElementById('scout-loading'),status=document.getElementById('scout-status-text');if(!scene||!status)return;scene.hidden=false;const lines=['Quick scan: sprinting through repository files…','Trip! He’s climbing out of the repo pile…','Flinging the strange files into the bin…'];let step=0;status.textContent=lines[step];if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches){window.setInterval(function(){step=(step+1)%lines.length;status.textContent=lines[step]},1800)}})})();</script>{% endblock %}""",
     "history.html": """{% extends 'base.html' %}
 {% block title %}History{% endblock %}
 {% block content %}

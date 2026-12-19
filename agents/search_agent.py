@@ -6,13 +6,15 @@ from config import GITHUB_TOKEN
 API_URL = "https://api.github.com/search/repositories"
 
 
-def run(query_info, per_keyword=10):
+def run(query_info, per_keyword=15):
     headers = {"Accept": "application/vnd.github+json"}
     if GITHUB_TOKEN:
         headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
 
     def search_keyword(keyword):
-        search = f'{keyword} language:{query_info["language"]} archived:false stars:>=3'
+        # Requiring a star count hid small but useful utility repositories and
+        # example projects. Let relevance and the later safety checks rank them.
+        search = f'{keyword} language:{query_info["language"]} archived:false'
         try:
             response = requests.get(
                 API_URL, headers=headers,

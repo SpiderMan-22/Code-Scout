@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from config import BASE, MAX_FIX_ROUNDS
 from agents import (query_agent, search_agent, filter_agent, rating_agent,
                     extraction_agent, sandbox_agent, llm)
@@ -18,15 +19,24 @@ def _summary(repo):
 def find_code(request, log=print):
     log("[1] Query Agent: understanding your request")
     q = query_agent.run(request)
-    log("    keywords: " + ", ".join(q["keywords"]))
     if q["language"] != "python":
+        log(f"    identified language: {q['language']}")
+        if q["language"] == "html/css":
+            error = (
+                "This sounds like a web page or interface request, but CodeScout "
+                "currently extracts Python code only. Try describing the Python backend "
+                "behavior you need, such as a Flask route that checks login credentials."
+            )
+        else:
+            error = (
+                f"This request targets {q['language']}, but CodeScout currently "
+                "extracts Python code only. Try a Python request instead."
+            )
         return {
             "ok": False,
-            "error": (
-                f"This request targets {q['language']}, but CodeScout currently "
-                "finds and extracts Python code only. Try a Python request instead."
-            ),
+            "error": error,
         }
+    log("    keywords: " + ", ".join(q["keywords"]))
 
     log("[2] Search Agent: searching GitHub")
     repos = search_agent.run(q)
@@ -34,9 +44,10 @@ def find_code(request, log=print):
     if not repos:
         return {"ok": False, "error": "No repositories found. Try different words."}
 
-    log("[3] Filter Agent: removing unsafe, unlicensed and outdated repos")
+    log("[3] Filter Agent: removing unsafe and unlicensed repos")
     kept, rejected = filter_agent.run(repos)
-    log(f"    kept {len(kept)}, rejected {len(rejected)}")
+    stale_count = sum(bool(repo.get("_codescout_stale")) for repo in kept)
+    log(f"    kept {len(kept)} safe, licensed repos ({stale_count} older repos ranked lower), rejected {len(rejected)}")
     for name, reason in rejected[:6]:
         log(f"      rejected {name}: {reason}")
     if not kept:
@@ -46,29 +57,59 @@ def find_code(request, log=print):
     ranked = rating_agent.run(kept, q)
     top = [_summary(r) for r in ranked[:5]]
 
-    fallback = None
-    for repo in ranked[:5]:
-        log(f"[5] Extraction Agent: trying {repo['full_name']}")
-        res = extraction_agent.run(repo, q)
-        if not res:
-            log("    nothing usable here")
-            continue
-        res["sources"] = [{
-            "repo": res["repo"], "url": res["url"], "license": res["license"],
-            "author": res["author"], "path": res["path"],
-        }]
-        log("[6] Sandbox Agent: testing the extracted code")
-        res["test"] = sandbox_agent.run(res["code"], res["name"], q["task"])
-        log("    " + res["test"]["summary"])
-        if res["test"]["passed"]:
-            return {"ok": True, "result": res, "ranked": top}
-        if fallback is None:
-            fallback = res
+    fallback, fallback_score = None, float("-inf")
+    # Repository metadata can be a poor guide to which file contains the exact
+    # feature. Inspect more candidates before declaring that extraction failed.
+    candidates = ranked[:15]
+    # GitHub tree and raw-file calls are independent. Check small batches in
+    # parallel so one slow repository does not make the whole search crawl.
+    for start in range(0, len(candidates), 4):
+        batch = candidates[start:start + 4]
+        def safe_extract(repo):
+            try:
+                return extraction_agent.run(repo, q)
+            except Exception as error:
+                return {"_error": str(error)}
+
+        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+            extracted = list(pool.map(safe_extract, batch))
+        for repo, res in zip(batch, extracted):
+            log(f"[5] Extraction Agent: trying {repo['full_name']}")
+            if res and res.get("_error"):
+                log("    repository scan failed: " + res["_error"][:180])
+                continue
+            if not res:
+                log("    no relevant Python block found")
+                continue
+            res["sources"] = [{
+                "repo": res["repo"], "url": res["url"], "license": res["license"],
+                "author": res["author"], "path": res["path"],
+            }]
+            if repo.get("_codescout_stale"):
+                res["source_notice"] = "This source repository has not been updated in over two years."
+            log("[6] Sandbox Agent: testing the extracted code")
+            try:
+                res["test"] = sandbox_agent.run(res["code"], res["name"], q["task"])
+            except Exception as error:
+                res["test"] = {"passed": False, "summary": f"sandbox could not run: {error}"}
+            log("    " + res["test"]["summary"])
+            if res["test"]["passed"]:
+                return {"ok": True, "result": res, "ranked": top,
+                        "warning": res.get("source_notice", "")}
+            relevance_score = res.get("score", 0)
+            if relevance_score > fallback_score:
+                fallback, fallback_score = res, relevance_score
 
     if fallback:
+        warning = "No result fully passed testing. This is the best matching snippet we found; review it before using."
+        if fallback.get("source_notice"):
+            warning += " " + fallback["source_notice"]
         return {"ok": True, "result": fallback, "ranked": top,
-                "warning": "No result fully passed testing. This is the best match; check it before using."}
-    return {"ok": False, "error": "Could not extract usable code. Try a more specific request."}
+                "warning": warning}
+    return {"ok": False, "error": (
+        "GitHub returned repositories, but CodeScout could not verify a matching Python snippet "
+        "in the checked files. Try naming what the code should do and its inputs or output."
+    )}
 
 
 SPLIT_PROMPT = """Split this coding request into 2 or 3 small, independent Python sub-tasks,

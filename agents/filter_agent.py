@@ -31,9 +31,10 @@ def run(repos):
             reason = "looks like a security/attack tool (unsafe)"
         elif license_id not in PERMISSIVE_LICENSES:
             reason = f"license not safe/permissive ({license_id or 'none'})"
-        elif days_since(repo["pushed_at"]) > MAX_AGE_DAYS:
-            reason = "outdated (no activity for 2+ years)"
         else:
+            # Age is a ranking hint rather than a hard rejection. Stable, old
+            # libraries can still contain the exact implementation requested.
+            repo["_codescout_stale"] = days_since(repo["pushed_at"]) > MAX_AGE_DAYS
             kept.append(repo)
             continue
         rejected.append((repo["full_name"], reason))

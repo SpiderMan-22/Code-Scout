@@ -22,6 +22,8 @@ def run(repos, query_info):
             activity = 0.5
         else:
             activity = 0.0
+        if repo.get("_codescout_stale"):
+            activity -= 0.75
 
         popularity = min(1.0, math.log10(repo["stargazers_count"] + 1) / 4)
 
